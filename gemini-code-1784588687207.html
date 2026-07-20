@@ -1,0 +1,765 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Street Escape - Nitro Edition 50+ Cars</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background: #111;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: 'Impact', sans-serif;
+            overflow: hidden;
+            user-select: none;
+            touch-action: none;
+        }
+        canvas {
+            border: 4px solid #ff3333;
+            background: #1b1d22;
+            box-shadow: 0 0 30px rgba(255, 0, 0, 0.4);
+            max-width: 100vw;
+            max-height: 100vh;
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas" width="600" height="500"></canvas>
+
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+
+        let gameState = "MENU"; 
+        
+        let timeSurvived = 0;
+        let moneyEarned = 0;
+        let frames = 0;
+
+        let controlMode = "COMPUTER"; 
+
+        const touchControls = {
+            leftPressed: false,
+            rightPressed: false,
+            nitroPressed: false
+        };
+
+        let dineroTotal = parseInt(localStorage.getItem("escape_dinero")) || 0;
+        let steeringSensitivity = 3; 
+        let nitroInfinitoDev = false;
+
+        // SISTEMA DE NITRO CON BARRA Y COOLDOWN DE 20s
+        const nitroSystem = {
+            fuel: 100,             // Max 100%
+            maxFuel: 100,
+            burnRate: 0.8,         // Consumo por frame
+            regenRate: 0.3,        // Recarga por frame
+            cooldownTimer: 0,      // Tiempo de bloqueo en segundos
+            isOverheated: false,
+            active: false,
+            
+            update() {
+                if (nitroInfinitoDev) {
+                    this.fuel = 100;
+                    this.cooldownTimer = 0;
+                    this.isOverheated = false;
+                    return;
+                }
+
+                // Si está en tiempo de espera (Cooldown de 20s)
+                if (this.isOverheated) {
+                    this.cooldownTimer -= 1/60;
+                    if (this.cooldownTimer <= 0) {
+                        this.cooldownTimer = 0;
+                        this.isOverheated = false;
+                        this.fuel = 10; // Carga inicial de rescate
+                    }
+                    this.active = false;
+                    return;
+                }
+
+                if (this.active && this.fuel > 0) {
+                    this.fuel -= this.burnRate;
+                    if (this.fuel <= 0) {
+                        this.fuel = 0;
+                        this.isOverheated = true;
+                        this.cooldownTimer = 20; // 20 Segundos de espera obligatorios
+                        this.active = false;
+                    }
+                } else {
+                    if (this.fuel < this.maxFuel) {
+                        this.fuel += this.regenRate;
+                        if (this.fuel > this.maxFuel) this.fuel = this.maxFuel;
+                    }
+                }
+            }
+        };
+
+        // GENERACIÓN Y DICCIONARIO DE MÁS DE 50 VEHÍCULOS (Precios balanceados)
+        let cocheEquipado = "inicial";
+        let cochesComprados = JSON.parse(localStorage.getItem("escape_coches")) || { inicial: true };
+
+        const catálogoCoches = {
+            // Coche gratuito inicial
+            inicial: { nombre: "Sedán Clásico", precio: 0, velocidadBase: 3.2, w: 18, h: 32, color: "#00ffcc", type: "standard" },
+            
+            // Coches Especiales & Exóticos Destacados
+            spiderman: { nombre: "Spider-Car 🕷️", precio: 450000, velocidadBase: 5.0, w: 20, h: 34, color: "#d32f2f", type: "spider" },
+            f1: { nombre: "Fórmula 1 🏎️", precio: 1000000, velocidadBase: 8.0, w: 22, h: 38, color: "#e53935", type: "f1" },
+            jet: { nombre: "Jet de Combate 🛩️", precio: 2500000, velocidadBase: 12.5, w: 30, h: 42, color: "#78909c", type: "jet" },
+            tanque: { nombre: "Tanque Blindado 🛡️", precio: 300000, velocidadBase: 3.8, w: 26, h: 40, color: "#4b5320", type: "tank" },
+            lambo: { nombre: "Lambo Centenario ⚡", precio: 350000, velocidadBase: 6.2, w: 22, h: 36, color: "#ffd700", type: "supercar" },
+            cyber: { nombre: "CyberTruck 📐", precio: 280000, velocidadBase: 5.5, w: 24, h: 38, color: "#b0bec5", type: "cyber" },
+            bat: { nombre: "Bat-Mobile 🦇", precio: 400000, velocidadBase: 6.5, w: 24, h: 40, color: "#111111", type: "bat" }
+        };
+
+        // Generación programática de 43 coches adicionales para completar los 50+
+        const nombresFicticios = [
+            "Viper GT", "Phantom R", "Thunderbolt", "Inferno X", "Shadow Racer", "Stinger Z", "Hyperion",
+            "Neon Blitz", "Zero Gravity", "Apex Predator", "Corvette ZR", "Titan Hauler", "Overdrive",
+            "Solaris", "Vortex R", "Cyclone 900", "Mustang Mach", "Spectre", "Raptor Offroad", "Tornado S",
+            "Drift King", "Pulse Wave", "Nightmare", "Velocity 7", "Quantum FX", "Magma GT", "Zenith",
+            "Oblivion", "Aero Blade", "Venom SRT", "Shatter", "Giga Hauler", "Euros Spec", "Omega Prime",
+            "Sultan RS", "Blista Compact", "Elegy RH8", "Infernus Classic", "Turismo R", "Zentorno",
+            "T20 Prototype", "X80 Proto", "Vision Gran"
+        ];
+
+        nombresFicticios.forEach((nombre, idx) => {
+            let id = `auto_${idx + 1}`;
+            // Precios escalonados entre $1,500 y $250,000 (Sin superar a Spider, F1 o Jet)
+            let precio = Math.floor(1500 + (idx * 5500)); 
+            let vel = 3.3 + (idx * 0.06); // Velocidades graduadas suaves (-50%)
+            let colores = ["#ff5252", "#ff4081", "#e040fb", "#7c4dff", "#536def", "#448aff", "#18ffff", "#64ffda", "#b2ff59", "#eeff41", "#ffd740", "#ff6e40"];
+            
+            catálogoCoches[id] = {
+                nombre: nombre,
+                precio: precio,
+                velocidadBase: parseFloat(vel.toFixed(2)),
+                w: 18 + (idx % 4),
+                h: 30 + (idx % 6),
+                color: colores[idx % colores.length],
+                type: "standard"
+            };
+        });
+
+        const listaKeysCoches = Object.keys(catálogoCoches);
+        let tiendaPagina = 0;
+        const cochesPorPagina = 4;
+
+        // JUGADOR
+        const player = {
+            x: canvas.width / 2,
+            y: canvas.height / 2,
+            angle: 0,
+            currentSpeed: 0,
+            get w() { return catálogoCoches[cocheEquipado].w; },
+            get h() { return catálogoCoches[cocheEquipado].h; },
+            get speed() {
+                let carData = catálogoCoches[cocheEquipado];
+                let v = carData.velocidadBase;
+                if (nitroSystem.active) v *= 1.7; // Boost de Nitro
+                return v;
+            },
+            get turnSpeed() {
+                return 0.03 + (steeringSensitivity * 0.012);
+            },
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.angle);
+                
+                let car = catálogoCoches[cocheEquipado];
+
+                if (car.type === "tank") {
+                    ctx.fillStyle = car.color;
+                    ctx.fillRect(-this.w/2, -this.h/2, this.w, this.h);
+                    ctx.fillStyle = "#2b2b2b";
+                    ctx.fillRect(-this.w/2 - 3, -this.h/2, 4, this.h);
+                    ctx.fillRect(this.w/2 - 1, -this.h/2, 4, this.h);
+                    ctx.fillStyle = "#111";
+                    ctx.fillRect(-2, -this.h/2 - 8, 4, 16);
+                    ctx.fillRect(-5, -5, 10, 10);
+
+                } else if (car.type === "spider") {
+                    ctx.fillStyle = "#d32f2f";
+                    ctx.fillRect(-this.w/2, -this.h/2, this.w, this.h);
+                    ctx.fillStyle = "#0d47a1";
+                    ctx.fillRect(-this.w/2, -this.h/6, 3, this.h/3);
+                    ctx.fillRect(this.w/2 - 3, -this.h/6, 3, this.h/3);
+                    ctx.fillStyle = "#ffffff";
+                    ctx.beginPath();
+                    ctx.moveTo(-6, -6); ctx.lineTo(-1, -3); ctx.lineTo(-4, 2); ctx.closePath();
+                    ctx.moveTo(6, -6); ctx.lineTo(1, -3); ctx.lineTo(4, 2); ctx.closePath();
+                    ctx.fill();
+
+                } else if (car.type === "f1") {
+                    ctx.fillStyle = car.color;
+                    ctx.fillRect(-this.w/4, -this.h/2, this.w/2, this.h);
+                    ctx.fillStyle = "#212121";
+                    ctx.fillRect(-this.w/2, -this.h/2, this.w, 4);
+                    ctx.fillRect(-this.w/2, this.h/2 - 3, this.w, 3);
+                    ctx.fillStyle = "#111";
+                    ctx.beginPath(); ctx.arc(0, -2, 3, 0, Math.PI * 2); ctx.fill();
+
+                } else if (car.type === "jet") {
+                    ctx.fillStyle = car.color;
+                    ctx.fillRect(-4, -this.h/2, 8, this.h);
+                    ctx.fillStyle = "#455a64";
+                    ctx.beginPath(); ctx.moveTo(-4, -4); ctx.lineTo(-this.w/2, this.h/4); ctx.lineTo(-4, this.h/3); ctx.fill();
+                    ctx.beginPath(); ctx.moveTo(4, -4); ctx.lineTo(this.w/2, this.h/4); ctx.lineTo(4, this.h/3); ctx.fill();
+
+                } else {
+                    // Coche estándar/supercar estilizado
+                    ctx.fillStyle = car.color;
+                    ctx.fillRect(-this.w/2, -this.h/2, this.w, this.h);
+                    ctx.fillStyle = "#111";
+                    ctx.fillRect(-this.w/2 + 2, -this.h/4, this.w - 4, this.h/3);
+                    ctx.fillStyle = "rgba(255,255,255,0.3)";
+                    ctx.fillRect(-this.w/2 + 3, -this.h/4 + 2, this.w - 6, 4);
+                }
+
+                // Fuego de Nitro
+                if (nitroSystem.active) {
+                    ctx.fillStyle = (frames % 4 < 2) ? "#ff5722" : "#ffeb3b";
+                    ctx.beginPath();
+                    ctx.moveTo(-4, this.h/2);
+                    ctx.lineTo(0, this.h/2 + 12 + Math.random()*6);
+                    ctx.lineTo(4, this.h/2);
+                    ctx.fill();
+                }
+                
+                ctx.restore();
+            },
+            update(keys) {
+                let turningLeft = false;
+                let turningRight = false;
+                let accelerating = false;
+                let braking = false;
+                let wantNitro = false;
+
+                if (controlMode === "COMPUTER") {
+                    turningLeft = keys["ArrowLeft"] || keys["KeyA"];
+                    turningRight = keys["ArrowRight"] || keys["KeyD"];
+                    accelerating = keys["ArrowUp"] || keys["KeyW"];
+                    braking = keys["ArrowDown"] || keys["KeyS"];
+                    
+                    // Nitro con tecla Shift Derecho o Shift Izquierdo
+                    wantNitro = keys["ShiftRight"] || keys["ShiftLeft"];
+
+                } else if (controlMode === "ANDROID") {
+                    turningLeft = touchControls.leftPressed;
+                    turningRight = touchControls.rightPressed;
+                    wantNitro = touchControls.nitroPressed;
+                    accelerating = true; 
+                }
+
+                // Estado del Nitro
+                nitroSystem.active = wantNitro && !nitroSystem.isOverheated && nitroSystem.fuel > 0;
+                nitroSystem.update();
+
+                if (accelerating) {
+                    this.currentSpeed = this.speed;
+                } else if (braking) {
+                    this.currentSpeed = -this.speed * 0.4;
+                } else {
+                    this.currentSpeed = this.speed * 0.7; // Avance automático crucero
+                }
+
+                if (turningLeft) this.angle -= this.turnSpeed;
+                if (turningRight) this.angle += this.turnSpeed;
+                
+                this.x += Math.sin(this.angle) * this.currentSpeed;
+                this.y -= Math.cos(this.angle) * this.currentSpeed;
+            }
+        };
+
+        // Entidades
+        let policeCars = [];
+        let roadDetails = [];
+        let explosions = [];
+
+        function createExplosion(x, y) {
+            for (let i = 0; i < 15; i++) {
+                explosions.push({
+                    x: x, y: y,
+                    vx: (Math.random() - 0.5) * 8,
+                    vy: (Math.random() - 0.5) * 8,
+                    radius: Math.random() * 6 + 4,
+                    alpha: 1,
+                    color: Math.random() > 0.4 ? "#ff5500" : "#ffcc00"
+                });
+            }
+        }
+
+        function generateRoadDetail(initial = false) {
+            let detail = {
+                x: initial ? Math.random() * 2000 - 1000 + player.x : player.x + (Math.random() * 1200 - 600),
+                y: initial ? Math.random() * 2000 - 1000 + player.y : player.y + (Math.random() * 1200 - 600),
+                w: Math.random() > 0.5 ? 6 : 40,
+                h: Math.random() > 0.5 ? 40 : 6,
+                type: Math.random() > 0.5 ? "line" : "skid"
+            };
+            roadDetails.push(detail);
+        }
+
+        function spawnPolice() {
+            let angle = Math.random() * Math.PI * 2;
+            let distance = 450; 
+            policeCars.push({
+                id: Math.random(),
+                x: player.x + Math.sin(angle) * distance,
+                y: player.y - Math.cos(angle) * distance,
+                w: 18,
+                h: 32,
+                speed: 2.2 + (timeSurvived * 0.04), // Patrullas ajustadas a velocidad proporcional
+                draw() {
+                    ctx.save();
+                    ctx.translate(this.x - camera.x, this.y - camera.y);
+                    let angleToPlayer = Math.atan2(player.y - this.y, player.x - this.x);
+                    ctx.rotate(angleToPlayer + Math.PI/2);
+
+                    ctx.fillStyle = "#000"; ctx.fillRect(-this.w/2, -this.h/2, this.w, this.h);
+                    ctx.fillStyle = "#fff"; ctx.fillRect(-this.w/2, -this.h/6, this.w, this.h/3);
+                    ctx.fillStyle = (frames % 10 < 5) ? "#ff0000" : "#0000ff";
+                    ctx.fillRect(-4, -2, 8, 4);
+                    ctx.restore();
+                }
+            });
+        }
+
+        const camera = { x: 0, y: 0 };
+
+        function initGame() {
+            player.x = canvas.width / 2;
+            player.y = canvas.height / 2;
+            player.angle = 0;
+            player.currentSpeed = 0;
+            policeCars = [];
+            roadDetails = [];
+            explosions = [];
+            timeSurvived = 0;
+            moneyEarned = 0;
+            frames = 0;
+            nitroSystem.fuel = 100;
+            nitroSystem.cooldownTimer = 0;
+            nitroSystem.isOverheated = false;
+            gameState = "PLAYING";
+
+            for(let i=0; i<60; i++) generateRoadDetail(true);
+        }
+
+        // INTERFAZ DE BOTONES Y NAVEGACIÓN
+        const buttons = {
+            menu: [
+                { text: "START ESCAPE", x: 300, y: 200, w: 220, h: 45, action: () => initGame() },
+                { text: "SETTINGS", x: 300, y: 265, w: 220, h: 45, action: () => gameState = "SETTINGS" },
+                { text: "GARAGE / SHOP (50+ CARS)", x: 300, y: 330, w: 240, h: 45, action: () => gameState = "SHOP" },
+                { text: "[?]", x: 30, y: 470, w: 40, h: 30, isSecret: true }
+            ],
+            settings: [
+                { text: "CONTROL MODE: COMPUTER", x: 300, y: 190, w: 260, h: 45, type: "toggle_device" },
+                { text: "SENSITIVITY: ", x: 300, y: 260, w: 260, h: 45, isSlider: true },
+                { text: "BACK TO MENU", x: 300, y: 350, w: 220, h: 45, action: () => gameState = "MENU" }
+            ],
+            devMenu: [
+                { text: "DAR +$100,000", x: 300, y: 180, w: 240, h: 45, type: "give_cash" },
+                { text: "NITRO INFINITO: OFF", x: 300, y: 250, w: 240, h: 45, type: "toggle_nitro" },
+                { text: "DESBLOQUEAR TODOS LOS COCHES", x: 300, y: 320, w: 260, h: 45, type: "unlock_all" },
+                { text: "VOLVER AL MENÚ", x: 300, y: 400, w: 200, h: 45, action: () => gameState = "MENU" }
+            ]
+        };
+
+        const keys = {};
+        window.addEventListener("keydown", e => keys[e.code] = true);
+        window.addEventListener("keyup", e => keys[e.code] = false);
+
+        function handleInteraction(clientX, clientY) {
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            const mouseX = (clientX - rect.left) * scaleX;
+            const mouseY = (clientY - rect.top) * scaleY;
+
+            if (gameState === "MENU") {
+                buttons.menu.forEach(btn => {
+                    if (mouseX > btn.x - btn.w/2 && mouseX < btn.x + btn.w/2 && mouseY > btn.y - btn.h/2 && mouseY < btn.y + btn.h/2) {
+                        if (btn.isSecret) {
+                            let password = prompt("Introduce la contraseña de desarrollador:");
+                            if (password === "Hi") gameState = "DEV_MENU";
+                            else if (password !== null) alert("Contraseña incorrecta.");
+                        } else if (btn.action) btn.action();
+                    }
+                });
+            } else if (gameState === "SETTINGS") {
+                buttons.settings.forEach(btn => {
+                    if (mouseX > btn.x - btn.w/2 && mouseX < btn.x + btn.w/2 && mouseY > btn.y - btn.h/2 && mouseY < btn.y + btn.h/2) {
+                        if (btn.type === "toggle_device") controlMode = (controlMode === "COMPUTER") ? "ANDROID" : "COMPUTER";
+                        else if (btn.isSlider) steeringSensitivity = (steeringSensitivity % 5) + 1;
+                        else if (btn.action) btn.action();
+                    }
+                });
+            } else if (gameState === "SHOP") {
+                // Navegación de Tienda Pagina
+                let maxPaginas = Math.ceil(listaKeysCoches.length / cochesPorPagina);
+                
+                // Botón Anterior
+                if (mouseX > 50 && mouseX < 130 && mouseY > 410 && mouseY < 450) {
+                    if (tiendaPagina > 0) tiendaPagina--;
+                }
+                // Botón Siguiente
+                if (mouseX > 470 && mouseX < 550 && mouseY > 410 && mouseY < 450) {
+                    if (tiendaPagina < maxPaginas - 1) tiendaPagina++;
+                }
+                // Botón Salir
+                if (mouseX > 210 && mouseX < 390 && mouseY > 410 && mouseY < 450) {
+                    gameState = "MENU";
+                }
+
+                // Clics en la lista de coches
+                let startIdx = tiendaPagina * cochesPorPagina;
+                let endIdx = Math.min(startIdx + cochesPorPagina, listaKeysCoches.length);
+
+                for (let i = startIdx; i < endIdx; i++) {
+                    let carKey = listaKeysCoches[i];
+                    let car = catálogoCoches[carKey];
+                    let slotY = 160 + (i - startIdx) * 58;
+
+                    if (mouseX > 100 && mouseX < 500 && mouseY > slotY - 22 && mouseY < slotY + 22) {
+                        if (cochesComprados[carKey]) {
+                            cocheEquipado = carKey;
+                        } else if (dineroTotal >= car.precio) {
+                            dineroTotal -= car.precio;
+                            cochesComprados[carKey] = true;
+                            cocheEquipado = carKey;
+                            localStorage.setItem("escape_dinero", dineroTotal);
+                            localStorage.setItem("escape_coches", JSON.stringify(cochesComprados));
+                        } else {
+                            alert("¡Necesitas más dinero para comprar este vehículo!");
+                        }
+                    }
+                }
+            } else if (gameState === "DEV_MENU") {
+                buttons.devMenu.forEach(btn => {
+                    if (mouseX > btn.x - btn.w/2 && mouseX < btn.x + btn.w/2 && mouseY > btn.y - btn.h/2 && mouseY < btn.y + btn.h/2) {
+                        if (btn.type === "give_cash") {
+                            dineroTotal += 100000;
+                            localStorage.setItem("escape_dinero", dineroTotal);
+                        } else if (btn.type === "toggle_nitro") {
+                            nitroInfinitoDev = !nitroInfinitoDev;
+                            btn.text = nitroInfinitoDev ? "NITRO INFINITO: ON" : "NITRO INFINITO: OFF";
+                        } else if (btn.type === "unlock_all") {
+                            listaKeysCoches.forEach(k => cochesComprados[k] = true);
+                            localStorage.setItem("escape_coches", JSON.stringify(cochesComprados));
+                            alert("¡Todos los 50+ vehículos desbloqueados!");
+                        } else if (btn.action) btn.action();
+                    }
+                });
+            } else if (gameState === "GAMEOVER") {
+                gameState = "MENU";
+            }
+        }
+
+        canvas.addEventListener("click", e => handleInteraction(e.clientX, e.clientY));
+
+        canvas.addEventListener("touchstart", handleTouchStart, { passive: false });
+        canvas.addEventListener("touchend", handleTouchEnd, { passive: false });
+
+        function handleTouchStart(e) {
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+
+            for (let i = 0; i < e.touches.length; i++) {
+                let touch = e.touches[i];
+                let touchX = (touch.clientX - rect.left) * scaleX;
+                let touchY = (touch.clientY - rect.top) * scaleY;
+
+                if (gameState === "PLAYING" && controlMode === "ANDROID") {
+                    if (touchY > canvas.height - 100) {
+                        if (touchX < 140) touchControls.leftPressed = true;
+                        else if (touchX > 150 && touchX < 290) touchControls.rightPressed = true;
+                        else if (touchX > canvas.width - 140) touchControls.nitroPressed = true;
+                    }
+                } else {
+                    handleInteraction(touch.clientX, touch.clientY);
+                }
+            }
+        }
+
+        function handleTouchEnd(e) {
+            e.preventDefault();
+            if (e.touches.length === 0) {
+                touchControls.leftPressed = false;
+                touchControls.rightPressed = false;
+                touchControls.nitroPressed = false;
+            } else {
+                touchControls.leftPressed = false;
+                touchControls.rightPressed = false;
+                touchControls.nitroPressed = false;
+                const rect = canvas.getBoundingClientRect();
+                const scaleX = canvas.width / rect.width;
+                const scaleY = canvas.height / rect.height;
+
+                for (let i = 0; i < e.touches.length; i++) {
+                    let touch = e.touches[i];
+                    let touchX = (touch.clientX - rect.left) * scaleX;
+                    let touchY = (touch.clientY - rect.top) * scaleY;
+
+                    if (touchY > canvas.height - 100) {
+                        if (touchX < 140) touchControls.leftPressed = true;
+                        else if (touchX > 150 && touchX < 290) touchControls.rightPressed = true;
+                        else if (touchX > canvas.width - 140) touchControls.nitroPressed = true;
+                    }
+                }
+            }
+        }
+
+        // Loop Principal
+        function loop() {
+            frames++;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            if (gameState === "PLAYING") {
+                player.update(keys);
+                timeSurvived += 1/60;
+
+                camera.x = player.x - canvas.width / 2;
+                camera.y = player.y - canvas.height / 2;
+
+                if (frames % 90 === 0 && policeCars.length < 15) spawnPolice();
+                if (frames % 5 === 0) generateRoadDetail(false);
+
+                let deadPoliceIds = new Set();
+
+                for (let i = 0; i < policeCars.length; i++) {
+                    let p1 = policeCars[i];
+                    let dx = player.x - p1.x;
+                    let dy = player.y - p1.y;
+                    let dist = Math.sqrt(dx*dx + dy*dy);
+                    p1.x += (dx / dist) * p1.speed;
+                    p1.y += (dy / dist) * p1.speed;
+
+                    // Colisión con jugador
+                    if (Math.abs(p1.x - player.x) < (player.w/2 + p1.w/2) && Math.abs(p1.y - player.y) < (player.h/2 + p1.h/2)) {
+                        gameState = "GAMEOVER";
+                        moneyEarned = Math.floor(timeSurvived * 100);
+                        dineroTotal += moneyEarned;
+                        localStorage.setItem("escape_dinero", dineroTotal);
+                        return requestAnimationFrame(loop);
+                    }
+
+                    // Colisión entre patrullas
+                    for (let j = i + 1; j < policeCars.length; j++) {
+                        let p2 = policeCars[j];
+                        let pdx = p2.x - p1.x;
+                        let pdy = p2.y - p1.y;
+                        if (Math.sqrt(pdx*pdx + pdy*pdy) < 16) { 
+                            deadPoliceIds.add(p1.id); deadPoliceIds.add(p2.id);
+                            createExplosion(p1.x, p1.y);
+                        }
+                    }
+                }
+
+                policeCars = policeCars.filter(p => !deadPoliceIds.has(p.id));
+
+                explosions.forEach((exp, index) => {
+                    exp.x += exp.vx; exp.y += exp.vy; exp.alpha -= 0.02;
+                    if (exp.alpha <= 0) explosions.splice(index, 1);
+                });
+
+                if(roadDetails.length > 150) roadDetails.shift();
+            }
+
+            // RENDERIZADO
+            if (gameState === "PLAYING" || gameState === "GAMEOVER") {
+                roadDetails.forEach(d => {
+                    ctx.fillStyle = d.type === "line" ? "rgba(255, 215, 0, 0.35)" : "rgba(0, 0, 0, 0.3)";
+                    ctx.fillRect(d.x - camera.x, d.y - camera.y, d.w, d.h);
+                });
+
+                policeCars.forEach(p => p.draw());
+
+                explosions.forEach(exp => {
+                    ctx.save(); ctx.globalAlpha = exp.alpha; ctx.fillStyle = exp.color;
+                    ctx.beginPath(); ctx.arc(exp.x - camera.x, exp.y - camera.y, exp.radius, 0, Math.PI*2); ctx.fill();
+                    ctx.restore();
+                });
+
+                ctx.save();
+                ctx.translate(-camera.x, -camera.y);
+                player.draw();
+                ctx.restore();
+
+                // HUD
+                ctx.textAlign = "left"; ctx.font = "22px 'Impact'"; ctx.fillStyle = "#fff";
+                ctx.fillText(`TIEMPO: ${timeSurvived.toFixed(1)}s`, 20, 35);
+                ctx.fillStyle = "#00ffcc";
+                ctx.fillText(`+$${Math.floor(timeSurvived * 100)}`, 20, 62);
+
+                // BARRA DE NITRO Y COOLDOWN EN HUD
+                ctx.save();
+                ctx.fillStyle = "rgba(0,0,0,0.6)";
+                ctx.fillRect( canvas.width - 180, 15, 160, 35 );
+                ctx.strokeStyle = "#fff"; ctx.lineWidth = 2;
+                ctx.strokeRect( canvas.width - 180, 15, 160, 35 );
+
+                if (nitroSystem.isOverheated) {
+                    ctx.fillStyle = "#ff1744";
+                    ctx.font = "16px 'Impact'";
+                    ctx.textAlign = "center";
+                    ctx.fillText(`COOLDOWN: ${Math.ceil(nitroSystem.cooldownTimer)}s`, canvas.width - 100, 38);
+                } else {
+                    let pct = nitroSystem.fuel / nitroSystem.maxFuel;
+                    ctx.fillStyle = nitroSystem.active ? "#ffeb3b" : "#ff5722";
+                    ctx.fillRect( canvas.width - 176, 19, 152 * pct, 27 );
+                    ctx.fillStyle = "#fff"; ctx.font = "14px 'Impact'"; ctx.textAlign = "center";
+                    ctx.fillText(controlMode === "COMPUTER" ? "NITRO (SHIFT)" : "NITRO", canvas.width - 100, 37);
+                }
+                ctx.restore();
+
+                // CONTROLES TÁCTILES ANDROID
+                if (gameState === "PLAYING" && controlMode === "ANDROID") {
+                    ctx.save();
+                    // IZQ
+                    ctx.fillStyle = touchControls.leftPressed ? "rgba(255, 51, 51, 0.7)" : "rgba(255, 255, 255, 0.2)";
+                    ctx.fillRect(10, canvas.height - 85, 120, 70);
+                    ctx.strokeStyle = "#fff"; ctx.lineWidth = 2; ctx.strokeRect(10, canvas.height - 85, 120, 70);
+                    ctx.fillStyle = "#fff"; ctx.font = "20px 'Impact'"; ctx.textAlign = "center";
+                    ctx.fillText("◄ IZQ", 70, canvas.height - 43);
+
+                    // DER
+                    ctx.fillStyle = touchControls.rightPressed ? "rgba(255, 51, 51, 0.7)" : "rgba(255, 255, 255, 0.2)";
+                    ctx.fillRect(140, canvas.height - 85, 120, 70);
+                    ctx.strokeRect(140, canvas.height - 85, 120, 70);
+                    ctx.fillStyle = "#fff"; ctx.fillText("DER ►", 200, canvas.height - 43);
+
+                    // BOTÓN NITRO
+                    ctx.fillStyle = nitroSystem.isOverheated ? "rgba(100,100,100,0.4)" : (touchControls.nitroPressed ? "rgba(255, 235, 59, 0.8)" : "rgba(255, 87, 34, 0.4)");
+                    ctx.fillRect(canvas.width - 140, canvas.height - 85, 130, 70);
+                    ctx.strokeRect(canvas.width - 140, canvas.height - 85, 130, 70);
+                    ctx.fillStyle = "#fff"; ctx.fillText("⚡ NITRO", canvas.width - 75, canvas.height - 43);
+                    ctx.restore();
+                }
+            }
+
+            // MENÚS Y TIENDA DE 50+ VEHÍCULOS
+            function drawButton(btn, isSelected = false) {
+                if (btn.isSecret) {
+                    ctx.fillStyle = "rgba(255, 255, 255, 0.01)"; ctx.fillRect(btn.x - btn.w/2, btn.y - btn.h/2, btn.w, btn.h); return;
+                }
+                ctx.fillStyle = isSelected ? "#333" : "#111"; ctx.strokeStyle = "#ff3333"; ctx.lineWidth = 2;
+                ctx.fillRect(btn.x - btn.w/2, btn.y - btn.h/2, btn.w, btn.h);
+                ctx.strokeRect(btn.x - btn.w/2, btn.y - btn.h/2, btn.w, btn.h);
+                ctx.fillStyle = "#fff"; ctx.font = "16px 'Impact'"; ctx.textAlign = "center";
+                let text = btn.isSlider ? btn.text + "▪".repeat(steeringSensitivity) : btn.text;
+                ctx.fillText(text, btn.x, btn.y + 6);
+            }
+
+            if (gameState === "MENU") {
+                ctx.fillStyle = "rgba(15, 15, 20, 0.9)"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = "#ff3333"; ctx.font = "48px 'Impact'"; ctx.textAlign = "center";
+                ctx.fillText("STREET ESCAPE", canvas.width / 2, 105);
+                ctx.font = "16px sans-serif"; ctx.fillStyle = "#00ffcc";
+                ctx.fillText("50+ CARS NITRO EDITION", canvas.width / 2, 135);
+                buttons.menu.forEach(btn => drawButton(btn));
+            }
+
+            if (gameState === "SETTINGS") {
+                ctx.fillStyle = "rgba(15, 15, 20, 0.95)"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = "#fff"; ctx.font = "36px 'Impact'"; ctx.textAlign = "center";
+                ctx.fillText("SETTINGS", canvas.width / 2, 110);
+                buttons.settings.forEach(btn => {
+                    if (btn.type === "toggle_device") btn.text = `CONTROL MODE: ${controlMode}`;
+                    drawButton(btn);
+                });
+            }
+
+            if (gameState === "SHOP") {
+                ctx.fillStyle = "rgba(15, 15, 20, 0.96)"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = "#00ffcc"; ctx.font = "32px 'Impact'"; ctx.textAlign = "center";
+                ctx.fillText("BLACK MARKET GARAJE (50+ COCHES)", canvas.width / 2, 50);
+                ctx.fillStyle = "#ffd54f"; ctx.font = "18px 'Impact'";
+                ctx.fillText(`EFECTIVO DISPONIBLE: $${dineroTotal}`, canvas.width / 2, 82);
+
+                // Renderizado de las tarjetas de los 50+ coches por página
+                let startIdx = tiendaPagina * cochesPorPagina;
+                let endIdx = Math.min(startIdx + cochesPorPagina, listaKeysCoches.length);
+                let maxPaginas = Math.ceil(listaKeysCoches.length / cochesPorPagina);
+
+                for (let i = startIdx; i < endIdx; i++) {
+                    let carKey = listaKeysCoches[i];
+                    let car = catálogoCoches[carKey];
+                    let slotY = 160 + (i - startIdx) * 58;
+                    let isEquipped = (cocheEquipado === carKey);
+                    let isBought = cochesComprados[carKey];
+
+                    ctx.fillStyle = isEquipped ? "rgba(0, 255, 204, 0.2)" : "rgba(255, 255, 255, 0.05)";
+                    ctx.strokeStyle = isEquipped ? "#00ffcc" : (isBought ? "#4caf50" : "#ff3333");
+                    ctx.lineWidth = 2;
+                    ctx.fillRect(100, slotY - 22, 400, 44);
+                    ctx.strokeRect(100, slotY - 22, 400, 44);
+
+                    ctx.fillStyle = car.color;
+                    ctx.fillRect(115, slotY - 12, 16, 24);
+
+                    ctx.fillStyle = "#fff"; ctx.font = "16px 'Impact'"; ctx.textAlign = "left";
+                    ctx.fillText(car.nombre, 145, slotY + 5);
+
+                    ctx.textAlign = "right";
+                    if (isEquipped) {
+                        ctx.fillStyle = "#00ffcc"; ctx.fillText("[ EQUIPADO ]", 480, slotY + 5);
+                    } else if (isBought) {
+                        ctx.fillStyle = "#4caf50"; ctx.fillText("COMPRADO", 480, slotY + 5);
+                    } else {
+                        ctx.fillStyle = "#ffd54f"; ctx.fillText(`$${car.precio}`, 480, slotY + 5);
+                    }
+                }
+
+                // Paginador abajo
+                ctx.fillStyle = "#111"; ctx.strokeStyle = "#fff"; ctx.lineWidth = 1;
+                ctx.fillRect(50, 410, 80, 40); ctx.strokeRect(50, 410, 80, 40);
+                ctx.fillRect(470, 410, 80, 40); ctx.strokeRect(470, 410, 80, 40);
+                ctx.fillRect(210, 410, 180, 40); ctx.strokeRect(210, 410, 180, 40);
+
+                ctx.fillStyle = "#fff"; ctx.font = "16px 'Impact'"; ctx.textAlign = "center";
+                ctx.fillText("◄ ANTERIOR", 90, 435);
+                ctx.fillText("SIGUIENTE ►", 510, 435);
+                ctx.fillText("VOLVER AL MENÚ", 300, 435);
+                ctx.fillStyle = "#aaa"; ctx.font = "14px sans-serif";
+                ctx.fillText(`Página ${tiendaPagina + 1} de ${maxPaginas}`, canvas.width / 2, 385);
+            }
+
+            if (gameState === "DEV_MENU") {
+                ctx.fillStyle = "rgba(50, 20, 20, 0.98)"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = "#ff3333"; ctx.font = "36px 'Impact'"; ctx.textAlign = "center";
+                ctx.fillText("MENÚ DE DESARROLLADOR", canvas.width / 2, 100);
+                buttons.devMenu.forEach(btn => drawButton(btn));
+            }
+
+            if (gameState === "GAMEOVER") {
+                ctx.fillStyle = "rgba(0,0,0,0.85)"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = "#ff3333"; ctx.font = "55px 'Impact'"; ctx.textAlign = "center";
+                ctx.fillText("¡ARRESTADO!", canvas.width / 2, canvas.height / 2 - 50);
+                ctx.fillStyle = "#fff"; ctx.font = "20px sans-serif";
+                ctx.fillText(`Burlaste a la ley por: ${timeSurvived.toFixed(1)} segundos`, canvas.width / 2, canvas.height / 2);
+                ctx.fillStyle = "#00ffcc"; ctx.font = "32px 'Impact'";
+                ctx.fillText(`EFECTIVO ENCONTRADO: +$${moneyEarned}`, canvas.width / 2, canvas.height / 2 + 40);
+                ctx.fillStyle = "#ffd54f"; ctx.font = "22px 'Impact'";
+                ctx.fillText(`SALDO NETO ACUMULADO: $${dineroTotal}`, canvas.width / 2, canvas.height / 2 + 85);
+                ctx.fillStyle = "#888"; ctx.font = "16px sans-serif";
+                ctx.fillText("Haz click / toca la pantalla para volver al Menú", canvas.width / 2, canvas.height / 2 + 140);
+            }
+
+            requestAnimationFrame(loop);
+        }
+
+        loop();
+    </script>
+</body>
+</html>
